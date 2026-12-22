@@ -101,8 +101,12 @@
 
 <div id="login">
   <h1>My Bot Client</h1>
-  <input id="tokenInput" class="inp" type="password" placeholder="Bot Token" autocomplete="off">
-  <button id="botTokenBtn">登录 Bot</button>
+  <input id="codeInput" class="inp" type="password" placeholder="访问密码" autocomplete="off">
+  <button id="loginBtn">下一步</button>
+  <div id="step2" style="display:none; flex-direction:column; gap:14px; align-items:center;">
+    <input id="botTokenInput" class="inp" type="password" placeholder="Bot Token" autocomplete="off">
+    <button id="botTokenBtn">登录 Bot</button>
+  </div>
   <div id="err"></div>
 </div>
 
@@ -145,8 +149,10 @@
 <div id="toast"></div>
 
 <script>
-/* ====== 改这里：你的 Worker 地址 ====== */
-const API = "https://你的-worker.workers.dev";
+/* ====== 配置 ====== */
+const ACCESS_CODE = "Ajun207745";          // 改成你的访问密码
+const PROXY = "https://corsproxy.io/?";
+const API = PROXY + "https://discord.com/api/v10";
 const GATEWAY = "wss://gateway.discord.gg/?v=10&encoding=json";
 const INTENTS = 1 + 2 + 512 + 32768;
 
@@ -163,32 +169,40 @@ function toast(msg) {
 }
 
 /* ====== 登录 ====== */
+$("loginBtn").onclick = () => {
+  const code = $("codeInput").value.trim();
+  if (code !== ACCESS_CODE) { $("err").textContent = "密码不对"; return; }
+  $("err").textContent = "";
+  $("step2").style.display = "flex";
+  $("loginBtn").style.display = "none";
+  $("codeInput").style.display = "none";
+};
+$("codeInput").addEventListener("keydown", e => { if (e.key === "Enter") $("loginBtn").click(); });
+
 $("botTokenBtn").onclick = async () => {
-  const raw = $("tokenInput").value.trim();
+  const raw = $("botTokenInput").value.trim();
   if (!raw) return;
   $("err").textContent = "验证中…";
   try {
+    const res = await fetch(`${API}/users/@me`, { headers: { Authorization: `Bot ${raw}` } });
+    if (!res.ok) throw new Error("token 无效或已被重置");
+    myUser = await res.json();
     TOKEN = raw;
     sessionStorage.setItem("bot_token", raw);
-    myUser = await api("/users/@me");
     $("err").textContent = "";
     startApp();
-  } catch (e) {
-    TOKEN = "";
-    sessionStorage.removeItem("bot_token");
-    $("err").textContent = "登录失败：" + e.message;
-  }
+  } catch (e) { $("err").textContent = "登录失败：" + e.message; }
 };
-$("tokenInput").addEventListener("keydown", e => { if (e.key === "Enter") $("botTokenBtn").click(); });
+$("botTokenInput").addEventListener("keydown", e => { if (e.key === "Enter") $("botTokenBtn").click(); });
 
-/* ====== API 走 Worker ====== */
+/* ====== API ====== */
 async function api(path, opts = {}) {
   const res = await fetch(API + path, {
     method: opts.method || "GET",
     headers: {
+      Authorization: `Bot ${TOKEN}`,
       "Content-Type": "application/json",
-      "X-Bot-Token": TOKEN,
-      ...(opts.headers || {}),
+      ...(opts.headers || {})
     },
     body: opts.body,
   });
@@ -213,7 +227,7 @@ async function loadGuilds() {
     const el = document.createElement("div");
     el.className = "guild"; el.dataset.id = g.id;
     el.innerHTML = g.icon
-      ? '<img src="https://cdn.discordapp.com/icons/' + g.id + '/' + g.icon + '.png?size=64">'
+      ? `<img src="https://cdn.discordapp.com/icons/${g.id}/${g.icon}.png?size=64">`
       : g.name.slice(0, 2).toUpperCase();
     el.onclick = () => selectGuild(g);
     $("guilds").appendChild(el);
@@ -226,16 +240,16 @@ async function selectGuild(g) {
   document.querySelectorAll(".guild").forEach(el =>
     el.classList.toggle("active", el.dataset.id === g.id));
   $("guildName").textContent = g.name;
-  $("modalTitle").textContent = "服务器管理 · " + g.name;
+  $("modalTitle").textContent = `服务器管理 · ${g.name}`;
   await Promise.all([loadGuildChannels(), loadGuildRoles()]);
   renderChannelList();
 }
 
 async function loadGuildChannels() {
-  guildChannels = await api("/guilds/" + currentGuild.id + "/channels");
+  guildChannels = await api(`/guilds/${currentGuild.id}/channels`);
 }
 async function loadGuildRoles() {
-  guildRoles = await api("/guilds/" + currentGuild.id + "/roles");
+  guildRoles = await api(`/guilds/${currentGuild.id}/roles`);
   guildRoles.sort((a, b) => b.position - a.position);
 }
 
@@ -259,7 +273,7 @@ async function selectChannel(c) {
     el.classList.toggle("active", el.dataset.id === c.id));
   $("chatTitle").textContent = "# " + c.name;
   $("msgInput").disabled = false; $("sendBtn").disabled = false;
-  const msgs = await api("/channels/" + c.id + "/messages?limit=50");
+  const msgs = await api(`/channels/${c.id}/messages?limit=50`);
   $("messages").innerHTML = "";
   msgs.reverse().forEach(m => appendMessage(m));
   scrollBottom();
@@ -271,20 +285,21 @@ function appendMessage(m) {
   const name = m.author.global_name || m.author.username;
   const time = new Date(m.timestamp).toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
   const avatar = m.author.avatar
-    ? '<img src="https://cdn.discordapp.com/avatars/' + m.author.id + '/' + m.author.avatar + '.png?size=64">'
+    ? `<img src="https://cdn.discordapp.com/avatars/${m.author.id}/${m.author.avatar}.png?size=64">`
     : name.slice(0, 1).toUpperCase();
   const canDelete = m.author.id === myUser?.id;
-  el.innerHTML =
-    '<div class="avatar">' + avatar + '</div>' +
-    '<div class="body"><div class="author">' + esc(name) +
-    '<span class="time">' + time + '</span></div>' +
-    '<div class="content">' + esc(m.content || "") + '</div></div>' +
-    (canDelete ? '<button class="del" title="删除这条消息">删除</button>' : '');
+  el.innerHTML = `
+    <div class="avatar">${avatar}</div>
+    <div class="body">
+      <div class="author">${esc(name)}<span class="time">${time}</span></div>
+      <div class="content">${esc(m.content || "")}</div>
+    </div>
+    ${canDelete ? `<button class="del" title="删除这条消息">删除</button>` : ''}`;
   const delBtn = el.querySelector(".del");
   if (delBtn) {
     delBtn.onclick = async () => {
       try {
-        await api("/channels/" + currentChannel.id + "/messages/" + m.id, { method: "DELETE" });
+        await api(`/channels/${currentChannel.id}/messages/${m.id}`, { method: "DELETE" });
         el.remove(); toast("已删除");
       } catch (e) { toast("删除失败：" + e.message); }
     };
@@ -300,9 +315,7 @@ async function sendMessage() {
   if (!text || !currentChannel) return;
   $("msgInput").value = "";
   try {
-    await api("/channels/" + currentChannel.id + "/messages", {
-      method: "POST", body: JSON.stringify({ content: text })
-    });
+    await api(`/channels/${currentChannel.id}/messages`, { method: "POST", body: JSON.stringify({ content: text }) });
   } catch (e) { toast("发送失败：" + e.message); }
 }
 $("sendBtn").onclick = sendMessage;
@@ -321,7 +334,7 @@ function connectGateway() {
         properties: { os: "browser", browser: "mybotclient", device: "mybotclient" } } }));
     }
     if (op === 9) setStatus("IDENTIFY 失败");
-    if (op === 0 && t === "READY") setStatus("已就绪：" + d.user.username);
+    if (op === 0 && t === "READY") setStatus(`已就绪：${d.user.username}`);
     if (op === 0 && t === "MESSAGE_CREATE" && d.channel_id === currentChannel?.id && !d.author.bot) {
       appendMessage({ author: d.author, content: d.content, timestamp: new Date().toISOString() });
       scrollBottom();
@@ -363,28 +376,30 @@ async function switchTab(name) {
     if (name === "roles") await renderRoles(body);
     else if (name === "channels") await renderChannels(body);
     else if (name === "members") await renderMembers(body);
-  } catch (e) { body.innerHTML = '<div class="hint">加载失败：' + esc(e.message) + '</div>'; }
+  } catch (e) { body.innerHTML = `<div class="hint">加载失败：${esc(e.message)}</div>`; }
 }
 
 function openPermEditor(role) {
   const box = $("permBox2");
   const cur = BigInt(role.permissions);
   const checked = (bit) => (cur & bit) ? "checked" : "";
-  box.innerHTML =
-    '<h3>「' + esc(role.name) + '」的权限</h3>' +
-    '<div class="perms" id="pmPerms">' +
-    PERM_LIST.map(([label, bit]) =>
-      '<label><input type="checkbox" value="' + bit + '" ' + checked(bit) + '> ' + label + '</label>').join("") +
-    '</div><div class="row" style="justify-content:flex-end;margin-top:14px">' +
-    '<button class="btn gray" id="pmCancel">取消</button>' +
-    '<button class="btn primary" id="pmSave">保存</button></div>';
+  box.innerHTML = `
+    <h3>「${esc(role.name)}」的权限</h3>
+    <div class="perms" id="pmPerms">
+      ${PERM_LIST.map(([label, bit]) =>
+        `<label><input type="checkbox" value="${bit}" ${checked(bit)}> ${label}</label>`).join("")}
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px">
+      <button class="btn gray" id="pmCancel">取消</button>
+      <button class="btn primary" id="pmSave">保存</button>
+    </div>`;
   $("permModal").classList.add("show");
   $("pmCancel").onclick = () => $("permModal").classList.remove("show");
   $("pmSave").onclick = async () => {
     let perm = 0n;
     box.querySelectorAll("input:checked").forEach(c => { perm |= BigInt(c.value); });
     try {
-      await api("/guilds/" + currentGuild.id + "/roles/" + role.id, {
+      await api(`/guilds/${currentGuild.id}/roles/${role.id}`, {
         method: "PATCH", body: JSON.stringify({ permissions: perm.toString() })
       });
       $("permModal").classList.remove("show");
@@ -396,21 +411,28 @@ $("permModal").onclick = e => { if (e.target.id === "permModal") $("permModal").
 
 async function renderRoles(body) {
   await loadGuildRoles();
-  body.innerHTML =
-    '<div class="hint">建新身份组，勾选权限后创建。</div>' +
-    '<div class="row"><input type="text" id="newRoleName" placeholder="身份组名字" style="flex:1">' +
-    '<input type="text" id="newRoleColor" placeholder="颜色 #5865f2" value="#5865f2" style="width:130px"></div>' +
-    '<div class="perms" id="permBox"></div>' +
-    '<div class="row">' +
-    '<label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="roleHoist"> 单独显示</label>' +
-    '<label style="font-size:13px;display:flex;gap:6px;align-items:center"><input type="checkbox" id="roleMention"> 可被提及</label></div>' +
-    '<div class="row"><button class="btn primary" id="createRoleBtn">创建身份组</button></div>' +
-    '<div id="roleList" style="margin-top:20px"></div>';
+  body.innerHTML = `
+    <div class="hint">建新身份组，勾选权限后创建。</div>
+    <div class="row">
+      <input type="text" id="newRoleName" placeholder="身份组名字" style="flex:1">
+      <input type="text" id="newRoleColor" placeholder="颜色 #5865f2" value="#5865f2" style="width:130px">
+    </div>
+    <div class="perms" id="permBox"></div>
+    <div class="row">
+      <label style="font-size:13px;display:flex;gap:6px;align-items:center">
+        <input type="checkbox" id="roleHoist"> 单独显示
+      </label>
+      <label style="font-size:13px;display:flex;gap:6px;align-items:center">
+        <input type="checkbox" id="roleMention"> 可被提及
+      </label>
+    </div>
+    <div class="row"><button class="btn primary" id="createRoleBtn">创建身份组</button></div>
+    <div id="roleList" style="margin-top:20px"></div>`;
 
   const box = $("permBox");
   PERM_LIST.forEach(([label, bit]) => {
     const l = document.createElement("label");
-    l.innerHTML = '<input type="checkbox" value="' + bit + '"> ' + label;
+    l.innerHTML = `<input type="checkbox" value="${bit}"> ${label}`;
     box.appendChild(l);
   });
 
@@ -419,19 +441,22 @@ async function renderRoles(body) {
     const div = document.createElement("div");
     div.className = "item";
     const hex = "#" + (r.color ? r.color.toString(16).padStart(6, "0") : "99aab5");
-    div.innerHTML =
-      '<span><span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:' +
-      hex + ';margin-right:8px"></span>' + esc(r.name) +
-      ' <span class="meta">位置 ' + r.position + '</span></span>' +
-      '<span><button class="btn gray" data-edit="' + r.id + '">改权限</button>' +
-      '<button class="btn danger" data-del="' + r.id + '">删除</button></span>';
+    div.innerHTML = `
+      <span>
+        <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${hex};margin-right:8px"></span>
+        ${esc(r.name)} <span class="meta">位置 ${r.position}</span>
+      </span>
+      <span>
+        <button class="btn gray" data-edit="${r.id}">改权限</button>
+        <button class="btn danger" data-del="${r.id}">删除</button>
+      </span>`;
     list.appendChild(div);
   });
 
   list.querySelectorAll("[data-del]").forEach(btn => {
     btn.onclick = async () => {
       if (!confirm("确认删除这个身份组？")) return;
-      try { await api("/guilds/" + currentGuild.id + "/roles/" + btn.dataset.del, { method: "DELETE" });
+      try { await api(`/guilds/${currentGuild.id}/roles/${btn.dataset.del}`, { method: "DELETE" });
         toast("已删除"); switchTab("roles"); } catch (e) { toast("失败：" + e.message); }
     };
   });
@@ -450,7 +475,7 @@ async function renderRoles(body) {
     const colorHex = $("newRoleColor").value.trim().replace("#", "");
     const color = parseInt(colorHex || "0", 16) || 0;
     try {
-      await api("/guilds/" + currentGuild.id + "/roles", {
+      await api(`/guilds/${currentGuild.id}/roles`, {
         method: "POST",
         body: JSON.stringify({ name, permissions: perm.toString(), color,
           hoist: $("roleHoist").checked, mentionable: $("roleMention").checked })
@@ -462,29 +487,32 @@ async function renderRoles(body) {
 
 async function renderChannels(body) {
   await loadGuildChannels();
-  body.innerHTML =
-    '<div class="hint">新建文字频道，或删除/重命名现有频道。</div>' +
-    '<div class="row"><input type="text" id="newChName" placeholder="频道名字" style="flex:1">' +
-    '<button class="btn primary" id="createChBtn">创建文字频道</button></div>' +
-    '<div id="chList" style="margin-top:20px"></div>';
+  body.innerHTML = `
+    <div class="hint">新建文字频道，或删除/重命名现有频道。</div>
+    <div class="row">
+      <input type="text" id="newChName" placeholder="频道名字" style="flex:1">
+      <button class="btn primary" id="createChBtn">创建文字频道</button>
+    </div>
+    <div id="chList" style="margin-top:20px"></div>`;
 
   const list = $("chList");
   guildChannels.forEach(c => {
     const div = document.createElement("div");
     div.className = "item";
     const type = c.type === 0 ? "文字" : c.type === 2 ? "语音" : "其他";
-    div.innerHTML =
-      '<span>' + (c.type === 0 ? "#" : "🔊") + ' ' + esc(c.name) +
-      ' <span class="meta">' + type + '</span></span>' +
-      '<span><button class="btn gray" data-rename="' + c.id + '">重命名</button>' +
-      '<button class="btn danger" data-delch="' + c.id + '">删除</button></span>';
+    div.innerHTML = `
+      <span>${c.type === 0 ? "#" : "🔊"} ${esc(c.name)} <span class="meta">${type}</span></span>
+      <span>
+        <button class="btn gray" data-rename="${c.id}">重命名</button>
+        <button class="btn danger" data-delch="${c.id}">删除</button>
+      </span>`;
     list.appendChild(div);
   });
 
   list.querySelectorAll("[data-delch]").forEach(btn => {
     btn.onclick = async () => {
       if (!confirm("确认删除这个频道？消息会一起没。")) return;
-      try { await api("/channels/" + btn.dataset.delch, { method: "DELETE" });
+      try { await api(`/channels/${btn.dataset.delch}`, { method: "DELETE" });
         toast("已删除"); await loadGuildChannels(); renderChannelList(); switchTab("channels");
       } catch (e) { toast("失败：" + e.message); }
     };
@@ -494,7 +522,7 @@ async function renderChannels(body) {
       const ch = guildChannels.find(c => c.id === btn.dataset.rename);
       const name = prompt("新频道名", ch.name);
       if (!name) return;
-      try { await api("/channels/" + ch.id, { method: "PATCH", body: JSON.stringify({ name }) });
+      try { await api(`/channels/${ch.id}`, { method: "PATCH", body: JSON.stringify({ name }) });
         toast("已重命名"); await loadGuildChannels(); renderChannelList(); switchTab("channels");
       } catch (e) { toast("失败：" + e.message); }
     };
@@ -504,7 +532,7 @@ async function renderChannels(body) {
     const name = $("newChName").value.trim();
     if (!name) return toast("名字不能空");
     try {
-      await api("/guilds/" + currentGuild.id + "/channels", {
+      await api(`/guilds/${currentGuild.id}/channels`, {
         method: "POST", body: JSON.stringify({ name, type: 0 })
       });
       toast("频道已创建"); await loadGuildChannels(); renderChannelList(); switchTab("channels");
@@ -513,14 +541,16 @@ async function renderChannels(body) {
 }
 
 async function renderMembers(body) {
-  body.innerHTML = '<div class="hint">加载成员…</div>';
-  guildMembers = await api("/guilds/" + currentGuild.id + "/members?limit=100");
+  body.innerHTML = `<div class="hint">加载成员…</div>`;
+  guildMembers = await api(`/guilds/${currentGuild.id}/members?limit=100`);
   await loadGuildRoles();
 
-  body.innerHTML =
-    '<div class="hint">最多显示 100 个成员。</div>' +
-    '<div class="row"><input type="text" id="memberSearch" placeholder="搜索成员名…" style="flex:1"></div>' +
-    '<div id="memList"></div>';
+  body.innerHTML = `
+    <div class="hint">最多显示 100 个成员。</div>
+    <div class="row">
+      <input type="text" id="memberSearch" placeholder="搜索成员名…" style="flex:1">
+    </div>
+    <div id="memList"></div>`;
 
   const render = filter => {
     const list = $("memList");
@@ -532,22 +562,23 @@ async function renderMembers(body) {
         const div = document.createElement("div");
         div.className = "item";
         const assignable = guildRoles.filter(r => !r.managed && !r.is_default && r.name !== "@everyone");
-        div.innerHTML =
-          '<span>' + esc(name) + ' <span class="meta">@' + esc(m.user.username) +
-          ' · ' + (m.user.bot ? "bot" : "用户") + '</span></span><span>' +
-          '<select data-role="' + m.user.id + '" style="padding:6px;border-radius:6px;border:none;background:#1e1f22;color:#dbdee1">' +
-          '<option value="">给身份组…</option>' +
-          assignable.map(r => '<option value="' + r.id + '">' + esc(r.name) + '</option>').join("") +
-          '</select> ' +
-          '<button class="btn gray" data-kick="' + m.user.id + '">踢出</button> ' +
-          '<button class="btn danger" data-ban="' + m.user.id + '">封禁</button></span>';
+        div.innerHTML = `
+          <span>${esc(name)} <span class="meta">@${esc(m.user.username)} · ${m.user.bot ? "bot" : "用户"}</span></span>
+          <span>
+            <select data-role="${m.user.id}" style="padding:6px;border-radius:6px;border:none;background:#1e1f22;color:#dbdee1">
+              <option value="">给身份组…</option>
+              ${assignable.map(r => `<option value="${r.id}">${esc(r.name)}</option>`).join("")}
+            </select>
+            <button class="btn gray" data-kick="${m.user.id}">踢出</button>
+            <button class="btn danger" data-ban="${m.user.id}">封禁</button>
+          </span>`;
         list.appendChild(div);
       });
 
     list.querySelectorAll("[data-role]").forEach(sel => {
       sel.onchange = async () => {
         if (!sel.value) return;
-        try { await api("/guilds/" + currentGuild.id + "/members/" + sel.dataset.role + "/roles/" + sel.value, { method: "PUT" });
+        try { await api(`/guilds/${currentGuild.id}/members/${sel.dataset.role}/roles/${sel.value}`, { method: "PUT" });
           toast("已添加身份组"); switchTab("members");
         } catch (e) { toast("失败：" + e.message); }
         sel.value = "";
@@ -556,14 +587,14 @@ async function renderMembers(body) {
     list.querySelectorAll("[data-kick]").forEach(btn => {
       btn.onclick = async () => {
         if (!confirm("确认踢出这个成员？")) return;
-        try { await api("/guilds/" + currentGuild.id + "/members/" + btn.dataset.kick, { method: "DELETE" });
+        try { await api(`/guilds/${currentGuild.id}/members/${btn.dataset.kick}`, { method: "DELETE" });
           toast("已踢出"); switchTab("members"); } catch (e) { toast("失败：" + e.message); }
       };
     });
     list.querySelectorAll("[data-ban]").forEach(btn => {
       btn.onclick = async () => {
         if (!confirm("确认封禁这个成员？")) return;
-        try { await api("/guilds/" + currentGuild.id + "/bans/" + btn.dataset.ban, {
+        try { await api(`/guilds/${currentGuild.id}/bans/${btn.dataset.ban}`, {
           method: "PUT", body: JSON.stringify({ delete_message_seconds: 0 }) });
           toast("已封禁"); switchTab("members"); } catch (e) { toast("失败：" + e.message); }
       };
@@ -579,10 +610,12 @@ window.addEventListener("DOMContentLoaded", async () => {
   const saved = sessionStorage.getItem("bot_token");
   if (!saved) return;
   try {
+    const res = await fetch(`${API}/users/@me`, { headers: { Authorization: `Bot ${saved}` } });
+    if (!res.ok) throw new Error();
+    myUser = await res.json();
     TOKEN = saved;
-    myUser = await api("/users/@me");
     startApp();
-  } catch { sessionStorage.removeItem("bot_token"); TOKEN = ""; }
+  } catch { sessionStorage.removeItem("bot_token"); }
 });
 </script>
 </body>
