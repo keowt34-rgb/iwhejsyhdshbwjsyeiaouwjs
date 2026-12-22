@@ -1,11 +1,40 @@
-{
-  "name": "bot-client",
-  "version": "1.0.0",
-  "main": "server.js",
-  "scripts": { "start": "node server.js" },
-  "dependencies": {
-    "express": "^4.19.2",
-    "cookie-parser": "^1.4.7"
+export default {
+  async fetch(request, env) {
+    const cors = {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET,POST,PUT,PATCH,DELETE,OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type, X-Bot-Token',
+    };
+    if (request.method === 'OPTIONS') return new Response(null, { headers: cors });
+
+    const url = new URL(request.url);
+    const sub = url.pathname.replace(/^\/+/, '');      // 去掉开头的 /
+    const qs = url.search;
+    const token = request.headers.get('X-Bot-Token') || env.BOT_TOKEN;
+
+    if (!token) {
+      return new Response(JSON.stringify({ ok: false, err: 'no token' }), {
+        status: 401, headers: { ...cors, 'Content-Type': 'application/json' },
+      });
+    }
+
+    const target = `https://discord.com/api/v10/${sub}${qs}`;
+    const init = {
+      method: request.method,
+      headers: {
+        Authorization: `Bot ${token}`,
+        'Content-Type': 'application/json',
+      },
+    };
+    if (!['GET', 'HEAD', 'DELETE'].includes(request.method)) {
+      init.body = await request.text();
+    }
+
+    const resp = await fetch(target, init);
+    const body = await resp.text();
+    return new Response(body || 'null', {
+      status: resp.status,
+      headers: { ...cors, 'Content-Type': 'application/json' },
+    });
   },
-  "engines": { "node": ">=18" }
-}
+};
